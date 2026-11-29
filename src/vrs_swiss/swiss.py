@@ -1,13 +1,20 @@
 """
-16-team Swiss stage (3 wins advance, 3 losses eliminated), following these rules:
+16-team Swiss stage (3 wins advance, 3 losses eliminated), paired as in Valve's Major
+Supplemental Rulebook:
 
-  Round 1: pairings are given (seeded from the Valve Global Standings).
-  Round 2: groups by record: 1-0 ("High"), 0-1 ("Low").
-  Round 3: 2-0 ("High"), 1-1 ("Mid"), 0-2 ("Low"). High winners advance, Low losers are out.
-  Round 4: 2-1 ("High"), 1-2 ("Low"). High winners advance, Low losers are out.
-  Round 5: 2-2. Winners advance, losers are out.
-  In every round after the first, each team is drawn an opponent from its own group
-  that it has not played yet.
+  Round 1: pairings are given, in seed order: row 1 is seed 1 vs seed 9, row 2 is
+           seed 2 vs seed 10, ... row 8 is seed 8 vs seed 16. The rows set the seeds.
+  Later rounds: teams play opponents with the same record. Within a record, teams are
+  ranked by:
+    1. Difficulty Score (Buchholz): the wins minus losses of every opponent faced so far
+    2. Initial seed
+  Rounds 2 and 3: the highest-ranked team plays the lowest-ranked team it hasn't played
+           yet, then the next highest, and so on.
+  Rounds 4 and 5 (groups of 6): the first row of Valve's priority table (PRIORITY_TABLE:
+           1v6 2v5 3v4, then 1v6 2v4 3v5, ...) that has no rematch.
+  Rematches happen only when no pairing avoids them.
+  Records: round 2 has 1-0 and 0-1; round 3 has 2-0, 1-1 and 0-2; round 4 has 2-1 and
+  1-2; round 5 has 2-2.
 
 Results can be entered by hand (SwissStage.record_result) or simulated with VRS
 win probabilities, updating ratings after every match (vrs_match.update_ratings).
@@ -25,8 +32,8 @@ Every match is still one random draw; a BO3 match just uses the BO3 slope for th
 Command line (simulates the whole stage):
     python -m vrs_swiss.swiss data/vrs_points.csv
     python -m vrs_swiss.swiss data/vrs_points.csv --round1 data/round1.csv --seed 7
-round1.csv has two columns (team1,team2), one row per match. Without it,
-the hard-coded ROUND1 matchups below are used.
+round1.csv has two columns (team1,team2), one row per match, in seed order (see above).
+Without it, the hard-coded ROUND1 matchups below are used.
 """
 
 from __future__ import annotations
@@ -42,6 +49,16 @@ from .vrs_match import (CALIBRATION_BO1, CALIBRATION_BO3, calibrate, calibrated_
 WINS_TO_ADVANCE = 3
 LOSSES_TO_ELIMINATE = 3
 BO3_RULES = ("deciders", "all", "none")
+
+# Valve's pairing table for groups of 6 in rounds 4 and 5, by rank within the group.
+# The first row without a rematch is used. The 15 rows are every possible pairing of 6 teams.
+PRIORITY_TABLE = [
+    ((1, 6), (2, 5), (3, 4)), ((1, 6), (2, 4), (3, 5)), ((1, 5), (2, 6), (3, 4)),
+    ((1, 5), (2, 4), (3, 6)), ((1, 4), (2, 6), (3, 5)), ((1, 4), (2, 5), (3, 6)),
+    ((1, 6), (2, 3), (4, 5)), ((1, 5), (2, 3), (4, 6)), ((1, 3), (2, 6), (4, 5)),
+    ((1, 3), (2, 5), (4, 6)), ((1, 4), (2, 3), (5, 6)), ((1, 3), (2, 4), (5, 6)),
+    ((1, 2), (3, 6), (4, 5)), ((1, 2), (3, 5), (4, 6)), ((1, 2), (3, 4), (5, 6)),
+]
 
 
 @dataclass(frozen=True)
@@ -89,6 +106,7 @@ class Team:
     wins: int = 0
     losses: int = 0
     opponents: set[str] = field(default_factory=set)
+    seed: int = 0   # initial seed, set by the round-1 order
 
     @property
     def record(self) -> tuple[int, int]:
@@ -129,36 +147,56 @@ class SwissStage:
 
     # ---- pairing -------------------------------------------------------------------
     def set_round1(self, pairs: list[tuple[str, str]]) -> list[Match]:
+        """Round-1 matches in seed order: row i is seed i vs seed i + len(pairs) (Valve: 1v9 ... 8v16)."""
         if self.round != 0:
             raise ValueError("round 1 already set")
         used = [t for p in pairs for t in p]
         if sorted(used) != sorted(self.teams) :
             raise ValueError("round 1 must use every team exactly once")
+        for i, (a, b) in enumerate(pairs):
+            self.teams[a].seed = i + 1
+            self.teams[b].seed = i + 1 + len(pairs)
         self.round = 1
         new = [Match(1, "0-0", a, b, best_of=self.calibration.best_of(0, 0)) for a, b in pairs]
         self.matches += new
         return new
 
+    def difficulty(self, team: Team) -> int:
+        """Difficulty Score (Buchholz): wins minus losses of every opponent faced so far."""
+        return sum(self.teams[o].wins - self.teams[o].losses for o in team.opponents)
+
     def groups(self) -> dict[tuple[int, int], list[Team]]:
-        """Active teams grouped by record, best record first."""
+        """Active teams grouped by record, best record first; each group ranked by
+        Difficulty Score (highest first), then initial seed."""
         g: dict[tuple[int, int], list[Team]] = {}
         for t in self.teams.values():
             if t.active:
                 g.setdefault(t.record, []).append(t)
+        for members in g.values():
+            members.sort(key=lambda t: (-self.difficulty(t), t.seed))
         return dict(sorted(g.items(), key=lambda kv: (-kv[0][0], kv[0][1])))
 
-    def _draw(self, pool: list[Team]) -> list[tuple[Team, Team]]:
-        """Random draw within a group, never repeating a matchup (backtracks if a draw dead-ends)."""
-        if not pool:
+    @staticmethod
+    def _high_vs_low(ranked: list[Team], allow_rematch: bool = False) -> list[tuple[Team, Team]] | None:
+        """Highest-ranked team vs the lowest-ranked team it hasn't played, and so on down.
+        Backtracks if that leaves the remaining teams with only rematches."""
+        if not ranked:
             return []
-        first, rest = pool[0], pool[1:]
-        candidates = [t for t in rest if t.name not in first.opponents]
-        self.rng.shuffle(candidates)
-        for opp in candidates:
-            remaining = [t for t in rest if t is not opp]
-            sub = self._draw(remaining)
-            if sub is not None:
-                return [(first, opp)] + sub
+        top, rest = ranked[0], ranked[1:]
+        for opp in reversed(rest):
+            if allow_rematch or opp.name not in top.opponents:
+                sub = SwissStage._high_vs_low([t for t in rest if t is not opp], allow_rematch)
+                if sub is not None:
+                    return [(top, opp)] + sub
+        return None
+
+    @staticmethod
+    def _priority_table(ranked: list[Team]) -> list[tuple[Team, Team]] | None:
+        """First row of Valve's table for a group of 6 that has no rematch."""
+        for row in PRIORITY_TABLE:
+            pairs = [(ranked[i - 1], ranked[j - 1]) for i, j in row]
+            if all(b.name not in a.opponents for a, b in pairs):
+                return pairs
         return None
 
     def pair_next_round(self) -> list[Match]:
@@ -171,14 +209,16 @@ class SwissStage:
             return []
         self.round += 1
         new: list[Match] = []
-        for (w, l), members in groups.items():
-            if len(members) % 2:
+        for (w, l), ranked in groups.items():
+            if len(ranked) % 2:
                 raise ValueError(f"odd number of teams at {w}-{l}")
-            pool = members[:]
-            self.rng.shuffle(pool)
-            pairs = self._draw(pool)
+            pairs = None
+            if self.round >= 4 and len(ranked) == 6:
+                pairs = self._priority_table(ranked)
             if pairs is None:
-                raise ValueError(f"no valid draw without rematches at {w}-{l}")
+                pairs = self._high_vs_low(ranked)
+            if pairs is None:   # every pairing has a rematch: allowed as a last resort
+                pairs = self._high_vs_low(ranked, allow_rematch=True)
             best_of = self.calibration.best_of(w, l)
             new += [Match(self.round, f"{w}-{l}", a.name, b.name, best_of=best_of) for a, b in pairs]
         self.matches += new
@@ -260,15 +300,16 @@ def load_pairs(path: str) -> list[tuple[str, str]]:
     return [(a.strip(), b.strip()) for a, b, *_ in rows]
 
 
-# Fixed round-1 matchups. These do NOT change if VRS points change.
+# Fixed round-1 matchups, in seed order (row 1 = seed 1 vs seed 9). These do NOT change
+# if VRS points change. PGL Major Singapore 2026 Stage 2.
 ROUND1 = [
     ("FUT Esports", "FlyQuest"),
-    ("The MongolZ", "Lynn Vision Gaming"),
-    ("Astralis", "Imperial Esports"),
     ("Nemiga Gaming", "Ninjas in Pyjamas"),
     ("G2 Esports", "Team Liquid"),
     ("1win", "Eternal Fire"),
     ("Natus Vincere", "PVISION"),
+    ("Astralis", "Imperial Esports"),
+    ("The MongolZ", "Lynn Vision Gaming"),
     ("MIBR", "100 Thieves"),
 ]
 

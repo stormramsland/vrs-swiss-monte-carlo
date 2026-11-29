@@ -4,8 +4,9 @@ Tools built on CS2's Valve Regional Standings (VRS):
 
 - **VRS rating update** for a single match: a Python port of the Glicko/Elo step in Valve's
   standings model, checked to give identical results to the original JavaScript.
-- **Swiss stage** (16 teams, 3 wins advance, 3 losses eliminated): later rounds are drawn
-  by record with no rematches.
+- **Swiss stage** (16 teams, 3 wins advance, 3 losses eliminated): later rounds are paired
+  as in Valve's Major rules: by record, then Difficulty Score (Buchholz) and seed, with no
+  rematches.
 - **Monte Carlo**: each team's chance to qualify, plus the qualifiers of every simulated run.
 - **Value bets**: bets whose EV beats the bookmaker's margin, sized together with Kelly
   across the simulated runs.
@@ -54,7 +55,7 @@ pip install -e .
 ```
 data/                 inputs you edit
   vrs_points.csv      team,points
-  round1.csv          team1,team2         (round-1 matchups)
+  round1.csv          team1,team2         (round-1 matchups in seed order: 1v9, 2v10, ...)
   odds.csv            team,qualify,not_qualify
 output/               generated (not committed)
   montecarlo_results.csv

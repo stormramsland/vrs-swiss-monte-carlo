@@ -143,6 +143,40 @@ class TestSwiss(unittest.TestCase):
         with self.assertRaises(ValueError):
             stage.set_round1(ROUND1[:-1])
 
+    def test_round1_order_sets_seeds(self):
+        stage = SwissStage(TEAMS)
+        stage.set_round1(ROUND1)
+        self.assertEqual([stage.teams[f"T{i}"].seed for i in range(16)], list(range(1, 17)))
+
+    def test_replays_pgl_singapore_2026_stage_2(self):
+        """Valve's pairing rules reproduce the real rounds 2-4 from the real results."""
+        n = {"FUT": "FUT Esports", "FLY": "FlyQuest", "NEM": "Nemiga Gaming",
+             "NIP": "Ninjas in Pyjamas", "G2": "G2 Esports", "LIQ": "Team Liquid", "1W": "1win",
+             "EF": "Eternal Fire", "NAVI": "Natus Vincere", "PV": "PVISION", "AST": "Astralis",
+             "IMP": "Imperial Esports", "MGZ": "The MongolZ", "LVG": "Lynn Vision Gaming",
+             "MIBR": "MIBR", "100T": "100 Thieves"}
+        winners = [   # (winner, loser) per round
+            [("FUT", "FLY"), ("NIP", "NEM"), ("G2", "LIQ"), ("1W", "EF"), ("NAVI", "PV"),
+             ("AST", "IMP"), ("MGZ", "LVG"), ("100T", "MIBR")],
+            [("NEM", "LVG"), ("G2", "NIP"), ("1W", "MGZ"), ("LIQ", "EF"), ("FUT", "100T"),
+             ("MIBR", "IMP"), ("AST", "NAVI"), ("FLY", "PV")],
+            [("NIP", "MIBR"), ("NEM", "100T"), ("NAVI", "LIQ"), ("MGZ", "FLY"), ("EF", "LVG"),
+             ("G2", "1W"), ("FUT", "AST"), ("PV", "IMP")],
+        ]
+        round4 = [("1W", "NEM"), ("AST", "MGZ"), ("NIP", "NAVI"), ("LIQ", "MIBR"),
+                  ("FLY", "EF"), ("100T", "PV")]
+        seeded = ["FUT", "NEM", "G2", "1W", "NAVI", "AST", "MGZ", "MIBR",
+                  "FLY", "NIP", "LIQ", "EF", "PV", "IMP", "LVG", "100T"]
+        stage = SwissStage({name: 1500 for name in n.values()})
+        stage.set_round1([(n[seeded[i]], n[seeded[i + 8]]) for i in range(8)])
+        expected_next = winners[1:] + [round4]
+        for results, expected in zip(winners, expected_next):
+            current = {frozenset((m.team1, m.team2)): m for m in stage.matches if m.winner is None}
+            for w, l in results:
+                stage.record_result(current[frozenset((n[w], n[l]))], n[w])
+            got = {frozenset((m.team1, m.team2)) for m in stage.pair_next_round()}
+            self.assertEqual(got, {frozenset((n[a], n[b])) for a, b in expected})
+
 
 class TestMonteCarlo(unittest.TestCase):
     def test_eight_qualify_every_run(self):
