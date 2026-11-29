@@ -1,9 +1,10 @@
 """
 Monte Carlo simulation of a Swiss stage: how often does each team qualify?
 
-Each simulation plays the whole stage with swiss.py: round 1 from the matchups file,
-later rounds drawn by record with no rematches, and winners picked with VRS win chances,
-calibrated per series format (BO1 / BO3; see swiss.py).
+Each simulation plays the whole stage with swiss.py: round 1 from the matchups file (in
+seed order), later rounds paired by Valve's Major rules (record, Difficulty Score, seed;
+no rematches), and winners picked with VRS win chances, calibrated per series format
+(BO1 / BO3; see swiss.py).
 
 Usage:
     python -m vrs_swiss.montecarlo data/vrs_points.csv data/round1.csv
