@@ -18,7 +18,7 @@ change it with --csv).
 Which teams qualified in each run is saved to output/montecarlo_runs.csv (change it with
 --runs-csv): one row per run, one column per team, 1 = qualified, 0 = eliminated.
 Every row has exactly 8 ones. Use it for anything that needs the joint outcomes,
-e.g. sizing several bets on the same stage together.
+e.g. how often a given set of teams all qualify together.
 
 Swap in another points file and matchups file to simulate a different event.
 """

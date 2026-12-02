@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "vrs-swiss-monte-carlo"
 version = "0.1.0"
-description = "CS2 Valve Regional Standings tools: VRS rating updates, Swiss-stage Monte Carlo and Kelly bet sizing"
+description = "CS2 Valve Regional Standings tools: VRS rating updates and Swiss-stage Monte Carlo"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
