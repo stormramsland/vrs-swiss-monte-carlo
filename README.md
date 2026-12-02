@@ -121,12 +121,17 @@ python -m unittest discover -s tests
 
 ## Limitations
 
-- Win chances come from VRS points only. The model knows nothing about roster changes or
-  form.
+- Win chances come from VRS points only. The model knows nothing about roster changes, form
+  or map pool.
 - Every match is decided with one random draw. A BO3 match uses the BO3 slope for the
   series result rather than simulating its maps.
 - The BO1 and BO3 slopes are estimates from about 600 BO1 and 2,800 BO3 matches, all rated
   1 star or more on HLTV. Lower-tier events could behave differently.
+- Each format's calibration is a single straight line. Very lopsided matches, such as #1
+  against #14, are rare in the data, so their win chances are the least certain.
+- Pairing follows Valve's Major rules, so `round1.csv` must list round 1 in seed order
+  (1v9, 2v10, ...). In any other order, tie-breaks and later pairings won't match the real
+  event.
 - Simulations always start from 0-0; results already played can't be entered yet.
 - A one-match VRS update is not the next published standings: Valve recalculates every
   team's starting points and drops old matches each time.
