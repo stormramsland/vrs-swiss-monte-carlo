@@ -8,8 +8,6 @@ import unittest.mock
 from collections import Counter
 from contextlib import redirect_stdout
 
-from vrs_swiss.bets import Bet, joint_kelly
-from vrs_swiss.kelly import kelly, to_decimal_odds
 from vrs_swiss.montecarlo import simulate
 from vrs_swiss.pipeline import check_inputs
 from vrs_swiss.swiss import Calibration, SwissStage, add_calibration_args, calibration_from_args
@@ -186,36 +184,6 @@ class TestMonteCarlo(unittest.TestCase):
         self.assertEqual(sum(c for r in records.values() for c in r.values()), 300 * 16)
 
 
-class TestKelly(unittest.TestCase):
-    def test_formula(self):
-        self.assertAlmostEqual(kelly(0.6, 2.0).kelly_fraction, 0.2)
-        self.assertEqual(kelly(0.3, 2.0).kelly_fraction, 0.0)
-        self.assertAlmostEqual(kelly(0.6, 2.0, fraction=0.5).stake(100), 10)
-
-    def test_odds_formats(self):
-        self.assertEqual(to_decimal_odds("+150"), 2.5)
-        self.assertEqual(to_decimal_odds("-200"), 1.5)
-        self.assertEqual(to_decimal_odds("3/2"), 2.5)
-        with self.assertRaises(ValueError):
-            to_decimal_odds("1.0")
-
-
-class TestJointKelly(unittest.TestCase):
-    def test_single_bet_matches_kelly_formula(self):
-        teams = ["A", "B"]
-        patterns = {(1, 0): 60, (0, 1): 40}          # A qualifies 60% of the time
-        bet = Bet("A", "Qualify", 2.0, 0.6, 0.0)
-        stake = joint_kelly([bet], teams, patterns, bankroll=100, max_bet=1e9)[0]
-        self.assertAlmostEqual(stake, 20, places=4)
-
-    def test_cap_and_opposite_bets(self):
-        teams = ["A", "B"]
-        patterns = {(1, 0): 60, (0, 1): 40}
-        bets = [Bet("A", "Qualify", 2.0, 0.6, 0.0), Bet("B", "Not qualify", 2.0, 0.6, 0.0)]
-        stakes = joint_kelly(bets, teams, patterns, bankroll=100, max_bet=5)
-        self.assertTrue(all(s <= 5 + 1e-9 for s in stakes))
-
-
 class TestPipelineChecks(unittest.TestCase):
     def test_bad_team_name_stops_early(self):
         with tempfile.TemporaryDirectory() as d:
@@ -223,11 +191,11 @@ class TestPipelineChecks(unittest.TestCase):
                 with open(os.path.join(d, name), "w") as f:
                     f.write(text)
             write("p.csv", "team,points\nA,1500\nB,1400\n")
-            write("r.csv", "team1,team2\nA,B\n")
-            write("o.csv", "team,qualify,not_qualify\nA,1.5,2.5\nX,2.0,1.8\n")
+            write("r.csv", "team1,team2\nA,X\n")
             with self.assertRaises(SystemExit) as cm, redirect_stdout(io.StringIO()):
-                check_inputs(*(os.path.join(d, n) for n in ("p.csv", "r.csv", "o.csv")))
+                check_inputs(os.path.join(d, "p.csv"), os.path.join(d, "r.csv"))
             self.assertIn("'X'", str(cm.exception))
+            self.assertIn("'B' has no round-1 match", str(cm.exception))
 
 
 if __name__ == "__main__":
